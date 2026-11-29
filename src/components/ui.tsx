@@ -54,9 +54,10 @@ export const Button = ({
   />
 )
 
-export const Input = (p: React.InputHTMLAttributes<HTMLInputElement>) => (
-  <input {...p} className={cn(field, p.className)} />
+export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
+  (p, ref) => <input ref={ref} {...p} className={cn(field, p.className)} />
 )
+Input.displayName = 'Input'
 export const Textarea = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => (
   <textarea rows={3} {...p} className={cn(field, p.className)} />
 )

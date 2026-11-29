@@ -122,7 +122,12 @@ export default function WeeklyTasks({ goal, mine }: { goal: Goal; mine: boolean 
             placeholder={goal.category === 'DSA' ? 'Question / problem to solve this week' : 'Task for this week'}
             value={title}
             onChange={e => setTitle(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && add()}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                add()
+              }
+            }}
           />
           <Button onClick={add}>Add</Button>
         </div>
@@ -133,7 +138,12 @@ export default function WeeklyTasks({ goal, mine }: { goal: Goal; mine: boolean 
             placeholder="Question numbers, e.g. 1, 15, 42-45"
             value={qns}
             onChange={e => setQns(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && addQns()}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                addQns()
+              }
+            }}
           />
           <Button variant="secondary" onClick={addQns}>
             Add questions

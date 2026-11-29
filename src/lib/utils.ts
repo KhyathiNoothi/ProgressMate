@@ -19,6 +19,7 @@ export const getGoalType = (g: Pick<Goal, 'goal_type' | 'category'>): GoalType =
 }
 export const isLeetCodeGoal = (g: Pick<Goal, 'goal_type' | 'category'>) => getGoalType(g) === 'leetcode'
 export const isTransformersGoal = (g: Pick<Goal, 'goal_type' | 'category'>) => getGoalType(g) === 'transformers'
+export const isChecklistGoal = (g: Pick<Goal, 'goal_type' | 'category'>) => !isLeetCodeGoal(g)
 
 /** Calculates LeetCode goal progress strictly from goal-linked non-draft daily logs. */
 export function calcLeetCodeStats(goal: Goal, logs: GoalDailyLog[]) {
@@ -80,18 +81,20 @@ export function calcTransformersStats(tasks: WeeklyTask[], activeWeek?: string) 
   }
 }
 
-/** Computes live goal percentage from linked records when applicable, preserving manual % for general goals. */
+/** Computes live goal percentage from linked records; general & transformers both use checklist tasks. */
 export function liveGoalPct(g: Goal, logs: GoalDailyLog[], tasks: WeeklyTask[]): number {
   const kind = getGoalType(g)
   if (kind === 'leetcode') return calcLeetCodeStats(g, logs).pct
-  if (kind === 'transformers') return calcTransformersStats(tasks.filter(t => t.goal_id === g.id)).overallPct
+  const gTasks = tasks.filter(t => t.goal_id === g.id)
+  if (kind === 'transformers' || gTasks.length > 0) return calcTransformersStats(gTasks).overallPct
   return goalPct(g)
 }
 
 export function liveGoalStatus(g: Goal, logs: GoalDailyLog[], tasks: WeeklyTask[]): Goal['status'] {
   const kind = getGoalType(g)
   if (kind === 'leetcode') return calcLeetCodeStats(g, logs).status
-  if (kind === 'transformers') return calcTransformersStats(tasks.filter(t => t.goal_id === g.id)).status
+  const gTasks = tasks.filter(t => t.goal_id === g.id)
+  if (kind === 'transformers' || gTasks.length > 0) return calcTransformersStats(gTasks).status
   return g.status
 }
 
@@ -133,3 +136,52 @@ export const addDays = (s: string, n: number) => { const [y, m, d] = ymd(s); ret
 export const weekStart = (s: string) => { const [y, m, d] = ymd(s); return addDays(s, -((new Date(y, m - 1, d).getDay() + 6) % 7)) }
 export const fmtD = (s: string) => { const [y, m, d] = ymd(s); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) }
 export const daysBetween = (a: string, b: string) => Math.round((+new Date(b) - +new Date(a)) / 864e5)
+
+/** Parses comma/space separated LeetCode question numbers (supports #15 or 10-12 ranges). */
+export function parseQuestionNumbers(raw: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (val: string) => {
+    const clean = val.replace(/^#/, '').trim()
+    if (!clean) return
+    const norm = /^\d+$/.test(clean) ? String(Number(clean)) : clean.toLowerCase()
+    if (!seen.has(norm)) {
+      seen.add(norm)
+      out.push(norm)
+    }
+  }
+  raw
+    .split(/[,\s]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .forEach(part => {
+      const m = part.match(/^#?(\d+)-#?(\d+)$/)
+      if (m) {
+        const a = Number(m[1])
+        const b = Number(m[2])
+        if (b >= a && b - a < 50) {
+          for (let i = a; i <= b; i++) push(String(i))
+          return
+        }
+      }
+      push(part)
+    })
+  return out
+}
+
+/** Returns ordered Monday week_start dates spanning [startDate, endDate] plus any extra existing weeks. */
+export function goalWeeks(startDate?: string, endDate?: string, extraWeeks: string[] = []): string[] {
+  const set = new Set<string>(extraWeeks.filter(Boolean))
+  if (startDate && endDate && startDate <= endDate) {
+    let cur = weekStart(startDate)
+    const last = weekStart(endDate)
+    let guard = 0
+    while (cur <= last && guard < 104) {
+      set.add(cur)
+      cur = addDays(cur, 7)
+      guard += 1
+    }
+  }
+  if (!set.size) set.add(weekStart(today()))
+  return Array.from(set).sort()
+}

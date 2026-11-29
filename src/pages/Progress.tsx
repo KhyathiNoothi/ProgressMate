@@ -68,37 +68,15 @@ export default function ProgressPage() {
               const planned = gs.reduce((a, g) => a + Number(g.target), 0)
               const actual = gs.reduce((a, g) => {
                 if (isLeetCodeGoal(g)) return a + calcLeetCodeStats(g, allLogs).completed
-                if (isTransformersGoal(g)) {
-                  const st = calcTransformersStats(pTasks.filter(t => t.goal_id === g.id))
-                  return a + Math.round((st.overallPct * Number(g.target)) / 100)
-                }
-                return a + Number(g.progress)
+                const st = calcTransformersStats(pTasks.filter(t => t.goal_id === g.id))
+                return a + (st.total > 0 || isTransformersGoal(g) ? Math.round((st.overallPct * Number(g.target)) / 100) : Number(g.progress))
               }, 0)
               return { c: c.split(' ')[0], Planned: planned, Actual: actual, n: gs.length }
             })
             .filter(x => x.n)
 
           const lcGoals = pg.filter(isLeetCodeGoal)
-          const trGoals = pg.filter(isTransformersGoal)
-
-          const recentFeed = [
-            ...allUps.map(u => ({
-              key: `u-${u.date}`,
-              date: u.date,
-              meta: `${u.hours}h · ${u.leetcode_count} LC`,
-              text: u.tasks || u.learned || u.topics.join(', ') || '—',
-            })),
-            ...allLogs.map(l => ({
-              key: `l-${l.id}`,
-              date: l.date,
-              meta: `${goals.find(g => g.id === l.goal_id)?.title ?? 'Goal'} · ${
-                l.questions_solved ? `${l.questions_solved} LC` : `${l.hours_spent}h`
-              }`,
-              text: l.learning_notes || (l.questions_solved ? `Solved ${l.questions_solved} LeetCode questions` : '—'),
-            })),
-          ]
-            .sort((a, b) => b.date.localeCompare(a.date))
-            .slice(0, 5)
+          const trGoals = pg.filter(g => !isLeetCodeGoal(g))
 
           return (
             <Card key={p.id} className="space-y-6">
@@ -171,7 +149,7 @@ export default function ProgressPage() {
 
               {!!trGoals.length && (
                 <div className="space-y-3 border-t border-brand-line pt-4">
-                  <p className="text-xs text-brand-muted">Transformers checklist progress</p>
+                  <p className="text-xs text-brand-muted">Checklist progress</p>
                   {trGoals.map(g => {
                     const tr = calcTransformersStats(pTasks.filter(t => t.goal_id === g.id), weekStart(today()))
                     return (
@@ -188,22 +166,6 @@ export default function ProgressPage() {
                   })}
                 </div>
               )}
-
-              <div>
-                <p className="mb-2 text-xs text-brand-muted">Recent activity</p>
-                <div className="space-y-2">
-                  {recentFeed.map(item => (
-                    <div key={item.key} className="rounded-lg border border-brand-line p-3 text-sm">
-                      <div className="flex justify-between text-xs text-brand-muted">
-                        <span>{item.date}</span>
-                        <span>{item.meta}</span>
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-brand-ink">{item.text}</p>
-                    </div>
-                  ))}
-                  {!recentFeed.length && <p className="text-sm text-brand-muted">No updates yet.</p>}
-                </div>
-              </div>
             </Card>
           )
         })}

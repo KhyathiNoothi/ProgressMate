@@ -87,6 +87,7 @@ create table if not exists public.goal_daily_logs (
   goal_id uuid not null references public.goals(id) on delete cascade,
   date date not null,
   questions_solved int not null default 0 check (questions_solved >= 0),
+  question_numbers text not null default '',
   hours_spent numeric not null default 0 check (hours_spent >= 0),
   learning_notes text not null default '',
   is_draft boolean not null default false,
@@ -94,6 +95,9 @@ create table if not exists public.goal_daily_logs (
   updated_at timestamptz not null default now(),
   unique (user_id, goal_id, date)
 );
+
+alter table public.goal_daily_logs
+  add column if not exists question_numbers text not null default '';
 
 create index if not exists goal_daily_logs_ws_date_idx
   on public.goal_daily_logs (workspace_id, date);

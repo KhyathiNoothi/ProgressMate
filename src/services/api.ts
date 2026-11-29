@@ -6,7 +6,7 @@ export const api = {
   profiles: async (): Promise<Profile[]> => (await supabase.from('profiles').select('*')).data ?? [],
   goals: async (month: string): Promise<Goal[]> => (await supabase.from('goals').select('*').eq('month', month).order('deadline')).data ?? [],
   allGoals: async (): Promise<Goal[]> => (await supabase.from('goals').select('*').order('end_date')).data ?? [],
-  saveGoal: (g: Partial<Goal>) => supabase.from('goals').upsert(g),
+  saveGoal: (g: Partial<Goal>) => supabase.from('goals').upsert(g).select().single(),
   deleteGoal: (id: string) => supabase.from('goals').delete().eq('id', id),
 
   updates: async (start: string, end: string): Promise<Update[]> =>
@@ -42,7 +42,7 @@ export const api = {
     (await supabase.from('weekly_topics').select('*').eq('goal_id', goalId).order('sort_order').order('created_at')).data ?? [],
   allTopics: async (): Promise<WeeklyTopic[]> =>
     (await supabase.from('weekly_topics').select('*').order('week_start').order('sort_order').order('created_at')).data ?? [],
-  saveTopic: (t: Partial<WeeklyTopic>) => supabase.from('weekly_topics').upsert(t),
+  saveTopic: (t: Partial<WeeklyTopic>) => supabase.from('weekly_topics').upsert(t).select().single(),
   deleteTopic: (id: string) => supabase.from('weekly_topics').delete().eq('id', id),
 
   goalLogs: async (start?: string, end?: string): Promise<GoalDailyLog[]> => {

@@ -68,6 +68,7 @@ export type GoalDailyLog = {
   goal_id: string
   date: string
   questions_solved: number
+  question_numbers?: string
   hours_spent: number
   learning_notes: string
   is_draft?: boolean

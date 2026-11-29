@@ -12,7 +12,6 @@ import {
   daysBetween,
   fmtD,
   isLeetCodeGoal,
-  isTransformersGoal,
   liveGoalPct,
   liveGoalStatus,
   summarize,
@@ -109,7 +108,7 @@ export default function Insights() {
           ...calcLeetCodeStats(goal, allUserLogs),
         }))
 
-        const trDetails = g.filter(isTransformersGoal).map(goal => ({
+        const trDetails = g.filter(goal => !isLeetCodeGoal(goal)).map(goal => ({
           goal,
           ...calcTransformersStats(
             t.filter(x => x.goal_id === goal.id),
@@ -201,11 +200,17 @@ export default function Insights() {
 ### LeetCode Goals (Target vs. Completed)
 ${
   r.lcDetails
-    .map(d => `- ${d.goal.title}: ${d.completed}/${d.target} solved (${d.pct}%), ${d.remaining} remaining`)
+    .map(d => {
+      const nums = d.logs
+        .filter(l => (l.question_numbers ?? '').trim())
+        .map(l => `${l.date}: ${l.question_numbers}`)
+        .join('; ')
+      return `- ${d.goal.title}: ${d.completed}/${d.target} solved (${d.pct}%), ${d.remaining} remaining${nums ? ` · Questions: ${nums}` : ''}`
+    })
     .join('\n') || '- None'
 }
 
-### Transformers Learning Goals
+### Checklist Goals & Tasks
 ${
   r.trDetails
     .map(
@@ -353,7 +358,7 @@ ${r.u.map(x => `- ${x.date} (${x.hours}h): ${(x.completed || x.tasks || x.worked
 
                 {!!r.trDetails.length && (
                   <div className="space-y-2 border-t border-brand-line pt-4">
-                    <p className="text-xs text-brand-muted">Transformers & pending tasks</p>
+                    <p className="text-xs text-brand-muted">Checklist goals & pending tasks</p>
                     {r.trDetails.map(d => (
                       <div key={d.goal.id} className="space-y-1.5 rounded-lg border border-brand-line p-3">
                         <div className="tabular-nums flex justify-between text-xs">

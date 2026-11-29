@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Calendar, ChevronDown, ChevronUp, Code2, Cpu, Pencil, Plus, Target, Trash2, X } from 'lucide-react'
+import { BookOpen, Calendar, ChevronDown, ChevronUp, Code2, Cpu, Pencil, Plus, Target, Trash2, X } from 'lucide-react'
 import { api } from '../services/api'
 import { useCtx, useLive } from '../hooks'
 import type { Category, Goal, GoalDailyLog, GoalType, WeeklyTask } from '../lib/types'
@@ -12,11 +12,11 @@ import {
   daysBetween,
   fmtD,
   getGoalType,
+  goalWeeks,
   isLeetCodeGoal,
-  isTransformersGoal,
-  liveGoalPct,
   liveGoalStatus,
   today,
+  weekStart,
 } from '../lib/utils'
 import {
   Badge,
@@ -32,13 +32,11 @@ import {
   Textarea,
   Tilt3DCard,
 } from '../components/ui'
-import WeeklyTasks from '../components/WeeklyTasks'
 import TransformersTracker from '../components/TransformersTracker'
 
 const blank = () => ({
   id: undefined as string | undefined,
   title: '',
-  description: '',
   category: '',
   goal_type: 'general' as GoalType,
   target: '100',
@@ -47,12 +45,13 @@ const blank = () => ({
   priority: 'medium',
 })
 
+type SyllabusBlock = { key: string; week_start: string; topic: string; tasksText: string }
+
 const pri = {
   high: 'text-red-600 bg-red-50',
   medium: 'text-amber-600 bg-amber-50',
   low: 'text-emerald-600 bg-emerald-50',
 }
-const statusOf = (p: number): Goal['status'] => (p >= 100 ? 'completed' : p > 0 ? 'in_progress' : 'not_started')
 const dueIn = (g: Goal) => daysBetween(today(), g.end_date!)
 
 function ScheduleStrip({
@@ -141,6 +140,9 @@ export default function Goals() {
   const names = cats.length ? cats.map(c => c.name) : CATS
   const [f, setF] = useState(blank())
   const [modalOpen, setModalOpen] = useState(false)
+  const [syllabusOpenInModal, setSyllabusOpenInModal] = useState(false)
+  const [syllabusBlocks, setSyllabusBlocks] = useState<SyllabusBlock[]>([])
+  const [savingGoal, setSavingGoal] = useState(false)
   const [newCat, setNewCat] = useState('')
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<string | null>(null)
@@ -149,6 +151,10 @@ export default function Goals() {
   const [celebrate, setCelebrate] = useState<string | null>(null)
 
   const cat = f.category || names[0]
+  const modalWeeks = useMemo(
+    () => goalWeeks(f.start_date, f.end_date && f.end_date >= f.start_date ? f.end_date : f.start_date),
+    [f.start_date, f.end_date]
+  )
 
   useEffect(() => {
     if (!modalOpen) return
@@ -181,13 +187,17 @@ export default function Goals() {
   const activeCount = mineGoals.length - completedCount
 
   const openNewModal = () => {
+    const start = today()
     setF(blank())
+    setSyllabusOpenInModal(false)
+    setSyllabusBlocks([{ key: String(Date.now()), week_start: weekStart(start), topic: '', tasksText: '' }])
     setErr('')
     setModalOpen(true)
   }
 
   const closeModal = () => {
     setModalOpen(false)
+    setSyllabusOpenInModal(false)
     setErr('')
   }
 
@@ -200,6 +210,9 @@ export default function Goals() {
       category: gt === 'leetcode' ? lcCat : gt === 'transformers' ? trCat : prev.category || names[0],
       target: gt === 'leetcode' ? (prev.goal_type === 'leetcode' ? prev.target : '100') : '100',
     }))
+    if (gt !== 'leetcode' && !syllabusBlocks.length) {
+      setSyllabusBlocks([{ key: String(Date.now()), week_start: modalWeeks[0], topic: '', tasksText: '' }])
+    }
   }
 
   const addCat = async () => {
@@ -222,21 +235,22 @@ export default function Goals() {
 
     const old = goals.find(g => g.id === f.id)
     const isLc = f.goal_type === 'leetcode'
-    const isTr = f.goal_type === 'transformers'
+    const isChecklist = !isLc
     const finalTarget = isLc ? Math.round(targetNum) : old?.target ?? 100
     const finalUnit = isLc ? 'questions' : '%'
 
     const lcStats = old && isLc ? calcLeetCodeStats({ ...old, target: finalTarget }, goalLogs) : null
-    const trStats = old && isTr ? calcTransformersStats(allTasks.filter(t => t.goal_id === old.id)) : null
+    const trStats = old && isChecklist ? calcTransformersStats(allTasks.filter(t => t.goal_id === old.id)) : null
 
-    const nextProgress = lcStats ? lcStats.completed : trStats ? trStats.overallPct : old?.progress ?? 0
-    const nextStatus = lcStats ? lcStats.status : trStats ? trStats.status : old?.status ?? 'not_started'
+    const nextProgress = lcStats ? lcStats.completed : trStats ? trStats.overallPct : 0
+    const nextStatus = lcStats ? lcStats.status : trStats ? trStats.status : 'not_started'
 
-    const { error } = await api.saveGoal({
+    setSavingGoal(true)
+    setErr('')
+    const { data: savedGoal, error } = await api.saveGoal({
       ...(old ?? { milestones: [] }),
       user_id: uid,
       title: f.title.trim(),
-      description: f.description,
       category: cat,
       goal_type: f.goal_type,
       target: finalTarget,
@@ -249,39 +263,76 @@ export default function Goals() {
       month: f.start_date.slice(0, 7),
       priority: f.priority as Goal['priority'],
     })
-    if (error) setErr(error.message)
-    else {
-      setErr('')
-      setF(blank())
-      setModalOpen(false)
-      reload()
+    if (error) {
+      setSavingGoal(false)
+      return setErr(error.message)
     }
-  }
 
-  const setProgress = async (g: Goal, pct: number, status?: Goal['status']) => {
-    pct = Math.max(0, Math.min(100, pct))
-    const nextStatus = status ?? statusOf(pct)
-    await api.saveGoal({
-      ...g,
-      progress: Math.round(((pct * g.target) / 100) * 100) / 100,
-      status: nextStatus,
-    })
-    if (g.status !== 'completed' && nextStatus === 'completed') {
-      setCelebrate(g.title)
+    // Save Plan Syllabus blocks created inside the modal (for both General and Transformers goals)
+    if (isChecklist && savedGoal?.id && syllabusOpenInModal) {
+      const cleanBlocks = syllabusBlocks
+        .map(b => ({
+          ...b,
+          topic: b.topic.trim(),
+          tasks: b.tasksText
+            .split(/\r?\n/)
+            .map(l => l.replace(/^[-*•]\s*/, '').trim())
+            .filter(Boolean),
+        }))
+        .filter(b => b.topic || b.tasks.length)
+
+      for (const b of cleanBlocks) {
+        let topicId: string | null = null
+        if (b.topic) {
+          const { data: tData, error: tErr } = await api.saveTopic({
+            user_id: uid,
+            goal_id: savedGoal.id,
+            week_start: b.week_start,
+            title: b.topic,
+            sort_order: 0,
+          })
+          if (tErr) {
+            setSavingGoal(false)
+            return setErr(tErr.message)
+          }
+          topicId = tData?.id ?? null
+        }
+        if (b.tasks.length) {
+          const { error: tkErr } = await api.saveTasks(
+            b.tasks.map(title => ({
+              user_id: uid,
+              goal_id: savedGoal.id!,
+              week_start: b.week_start,
+              topic_id: topicId,
+              title,
+              link: null,
+              is_done: false,
+            }))
+          )
+          if (tkErr) {
+            setSavingGoal(false)
+            return setErr(tkErr.message)
+          }
+        }
+      }
+      if (cleanBlocks.length) {
+        await api.syncTransformersGoalProgress(savedGoal)
+        setOpen(savedGoal.id)
+      }
     }
+
+    setSavingGoal(false)
+    setErr('')
+    setF(blank())
+    setSyllabusOpenInModal(false)
+    setModalOpen(false)
     reload()
-  }
-
-  const setStatus = (g: Goal, s: Goal['status']) => {
-    const p = liveGoalPct(g, goalLogs, allTasks.filter(t => t.goal_id === g.id))
-    setProgress(g, s === 'completed' ? 100 : s === 'not_started' ? 0 : p === 0 || p >= 100 ? 10 : p, s)
   }
 
   const edit = (g: Goal) => {
     setF({
       id: g.id,
       title: g.title,
-      description: g.description ?? '',
       category: g.category,
       goal_type: getGoalType(g),
       target: String(g.target ?? 100),
@@ -289,6 +340,8 @@ export default function Goals() {
       end_date: g.end_date!,
       priority: g.priority,
     })
+    setSyllabusOpenInModal(false)
+    setSyllabusBlocks([])
     setErr('')
     setModalOpen(true)
   }
@@ -412,12 +465,11 @@ export default function Goals() {
                 <div className="grid gap-5 lg:grid-cols-2">
                   {list.map(g => {
                     const isLc = isLeetCodeGoal(g)
-                    const isTr = isTransformersGoal(g)
                     const goalTasks = allTasks.filter(t => t.goal_id === g.id)
                     const lc = isLc ? calcLeetCodeStats(g, goalLogs) : null
-                    const tr = isTr ? calcTransformersStats(goalTasks) : null
-                    const pct = lc ? lc.pct : tr ? tr.overallPct : liveGoalPct(g, goalLogs, goalTasks)
-                    const status = lc ? lc.status : tr ? tr.status : g.status
+                    const tr = !isLc ? calcTransformersStats(goalTasks) : null
+                    const pct = lc ? lc.pct : tr!.overallPct
+                    const status = lc ? lc.status : tr!.status
                     const over = status !== 'completed' && g.end_date! < today()
 
                     return (
@@ -453,43 +505,17 @@ export default function Goals() {
                                 <strong className="text-brand-ink">{lc.completed}</strong>/{lc.target} solved ·{' '}
                                 {lc.remaining} remaining
                               </span>
-                            ) : tr ? (
-                              <span className="text-brand-body">
-                                <strong className="text-brand-ink">{tr.done}</strong>/{tr.total} tasks ·{' '}
-                                {tr.pendingCount} pending
-                              </span>
                             ) : (
-                              <span className="text-brand-body">{pct}%</span>
+                              <span className="text-brand-body">
+                                <strong className="text-brand-ink">{tr!.done}</strong>/{tr!.total} tasks ·{' '}
+                                {tr!.pendingCount} pending
+                              </span>
                             )}
                             <span className="text-xs font-medium text-brand-deep">
-                              {lc || tr ? `${pct}% · ` : ''}
-                              {status.replace('_', ' ')}
+                              {pct}% · {status.replace('_', ' ')}
                             </span>
                           </div>
                         </div>
-
-                        {mine && !isLc && !isTr && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Input
-                              type="number"
-                              min={0}
-                              max={100}
-                              className="w-24"
-                              defaultValue={pct}
-                              key={pct}
-                              onBlur={e => +e.target.value !== pct && setProgress(g, +e.target.value)}
-                            />
-                            <Select
-                              className="w-36"
-                              value={g.status}
-                              onChange={e => setStatus(g, e.target.value as Goal['status'])}
-                            >
-                              <option value="not_started">Not started</option>
-                              <option value="in_progress">In progress</option>
-                              <option value="completed">Completed</option>
-                            </Select>
-                          </div>
-                        )}
 
                         {mine && (
                           <div className="flex items-center gap-2">
@@ -523,29 +549,45 @@ export default function Goals() {
                               Daily LeetCode chart
                             </button>
                             {open === g.id && lc && (
-                              <div className="h-44 rounded-lg border border-brand-line bg-white p-3">
-                                <ResponsiveContainer>
-                                  <BarChart
-                                    data={
-                                      lc.logs.length
-                                        ? [...lc.logs]
-                                            .sort((a, b) => a.date.localeCompare(b.date))
-                                            .slice(-14)
-                                            .map(l => ({ day: l.date.slice(5), Solved: l.questions_solved }))
-                                        : [{ day: 'No logs', Solved: 0 }]
-                                    }
-                                  >
-                                    <CartesianGrid stroke="#E3EDE6" vertical={false} />
-                                    <XAxis dataKey="day" stroke="#5F7D6E" fontSize={11} />
-                                    <YAxis stroke="#5F7D6E" fontSize={11} allowDecimals={false} />
-                                    <Tooltip contentStyle={{ background: '#fff', border: '1px solid #E3EDE6' }} />
-                                    <Bar dataKey="Solved" fill="#2F7A6E" radius={[4, 4, 0, 0]} />
-                                  </BarChart>
-                                </ResponsiveContainer>
+                              <div className="space-y-2.5">
+                                <div className="h-44 rounded-lg border border-brand-line bg-white p-3">
+                                  <ResponsiveContainer>
+                                    <BarChart
+                                      data={
+                                        lc.logs.length
+                                          ? [...lc.logs]
+                                              .sort((a, b) => a.date.localeCompare(b.date))
+                                              .slice(-14)
+                                              .map(l => ({ day: l.date.slice(5), Solved: l.questions_solved }))
+                                          : [{ day: 'No logs', Solved: 0 }]
+                                      }
+                                    >
+                                      <CartesianGrid stroke="#E3EDE6" vertical={false} />
+                                      <XAxis dataKey="day" stroke="#5F7D6E" fontSize={11} />
+                                      <YAxis stroke="#5F7D6E" fontSize={11} allowDecimals={false} />
+                                      <Tooltip contentStyle={{ background: '#fff', border: '1px solid #E3EDE6' }} />
+                                      <Bar dataKey="Solved" fill="#2F7A6E" radius={[4, 4, 0, 0]} />
+                                    </BarChart>
+                                  </ResponsiveContainer>
+                                </div>
+                                {lc.logs.some(l => (l.question_numbers ?? '').trim()) && (
+                                  <div className="space-y-1 rounded-lg border border-brand-line bg-brand-bg/50 p-2.5 text-xs">
+                                    <p className="font-medium text-brand-muted">Solved question numbers</p>
+                                    {lc.logs
+                                      .filter(l => (l.question_numbers ?? '').trim())
+                                      .slice(0, 5)
+                                      .map(l => (
+                                        <p key={l.id} className="tabular-nums text-brand-body">
+                                          <span className="font-medium text-brand-ink">{fmtD(l.date)}:</span>{' '}
+                                          {l.question_numbers}
+                                        </p>
+                                      ))}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </>
-                        ) : isTr ? (
+                        ) : (
                           <>
                             <button
                               type="button"
@@ -563,18 +605,6 @@ export default function Goals() {
                                 onGoalCompleted={title => setCelebrate(title)}
                               />
                             )}
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="flex items-center gap-1 text-sm text-brand-deep"
-                              onClick={() => setOpen(open === g.id ? null : g.id!)}
-                            >
-                              {open === g.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                              Weekly tasks
-                            </button>
-                            {open === g.id && <WeeklyTasks goal={g} mine={mine} />}
                           </>
                         )}
                       </Tilt3DCard>
@@ -615,7 +645,13 @@ export default function Goals() {
               </button>
             </div>
 
-            <div className="space-y-5">
+            <form
+              className="space-y-5"
+              onSubmit={e => {
+                e.preventDefault()
+                save()
+              }}
+            >
               <div>
                 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-brand-muted">
                   1. Goal Type
@@ -623,9 +659,9 @@ export default function Goals() {
                 <div className="grid gap-2 sm:grid-cols-3">
                   {(
                     [
-                      ['general', 'General Goal', 'Milestones & %', Target],
+                      ['general', 'General Goal', 'Weekly topics & checklist', Target],
                       ['leetcode', 'LeetCode', 'Question target', Code2],
-                      ['transformers', 'Transformers', 'Manual weekly tasks', Cpu],
+                      ['transformers', 'Transformers', 'Weekly topics & checklist', Cpu],
                     ] as const
                   ).map(([gt, label, desc, Icon]) => {
                     const active = f.goal_type === gt
@@ -690,9 +726,15 @@ export default function Goals() {
                     <Input
                       className="h-8 flex-1 text-xs"
                       value={newCat}
-                      placeholder="Add custom category..."
+                      placeholder="Add custom category and press Enter..."
                       onChange={e => setNewCat(e.target.value)}
-                      onKeyDown={e => e.key === 'Enter' && addCat()}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          addCat()
+                        }
+                      }}
                     />
                     <Button type="button" variant="secondary" onClick={addCat} className="h-8 px-3 text-xs">
                       Add
@@ -778,14 +820,115 @@ export default function Goals() {
                 </div>
               </div>
 
-              <Field label="Description (optional)">
-                <Textarea
-                  rows={2}
-                  value={f.description}
-                  placeholder="Optional scope or focus notes..."
-                  onChange={e => setF({ ...f, description: e.target.value })}
-                />
-              </Field>
+              {/* Plan Syllabus directly during goal creation (General & Transformers) */}
+              {f.goal_type !== 'leetcode' && (
+                <div className="space-y-3 border-t border-brand-line pt-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-brand-muted">
+                      4. Plan Syllabus
+                    </p>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="h-8 px-3 text-xs"
+                      onClick={() => {
+                        if (!syllabusOpenInModal && !syllabusBlocks.length) {
+                          setSyllabusBlocks([
+                            { key: String(Date.now()), week_start: modalWeeks[0], topic: '', tasksText: '' },
+                          ])
+                        }
+                        setSyllabusOpenInModal(!syllabusOpenInModal)
+                      }}
+                    >
+                      <BookOpen size={13} />
+                      {syllabusOpenInModal ? 'Hide Syllabus' : 'Plan Syllabus'}
+                    </Button>
+                  </div>
+
+                  {syllabusOpenInModal && (
+                    <div className="space-y-3">
+                      {syllabusBlocks.map((block, idx) => (
+                        <div key={block.key} className="space-y-3 rounded-xl border border-brand-line bg-brand-bg/40 p-4">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-brand-muted">
+                              Topic Block #{idx + 1}
+                            </span>
+                            {syllabusBlocks.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => setSyllabusBlocks(prev => prev.filter(b => b.key !== block.key))}
+                                className="text-xs text-red-500 hover:underline"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <Field label="Week">
+                              <Select
+                                value={modalWeeks.includes(block.week_start) ? block.week_start : modalWeeks[0]}
+                                onChange={e =>
+                                  setSyllabusBlocks(prev =>
+                                    prev.map(b => (b.key === block.key ? { ...b, week_start: e.target.value } : b))
+                                  )
+                                }
+                              >
+                                {modalWeeks.map((w, wi) => (
+                                  <option key={w} value={w}>
+                                    Week {wi + 1} ({fmtD(w)})
+                                  </option>
+                                ))}
+                              </Select>
+                            </Field>
+                            <Field label="Topic name">
+                              <Input
+                                placeholder="e.g. Self-Attention"
+                                value={block.topic}
+                                onChange={e =>
+                                  setSyllabusBlocks(prev =>
+                                    prev.map(b => (b.key === block.key ? { ...b, topic: e.target.value } : b))
+                                  )
+                                }
+                              />
+                            </Field>
+                          </div>
+                          <Field label="Subtopics / Checklist tasks (one per line)">
+                            <Textarea
+                              rows={3}
+                              placeholder={'Scaled Dot-Product Attention\nMulti-Head Attention\nPositional Encoding'}
+                              value={block.tasksText}
+                              onChange={e =>
+                                setSyllabusBlocks(prev =>
+                                  prev.map(b => (b.key === block.key ? { ...b, tasksText: e.target.value } : b))
+                                )
+                              }
+                            />
+                          </Field>
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="h-8 px-3 text-xs"
+                        onClick={() =>
+                          setSyllabusBlocks(prev => [
+                            ...prev,
+                            {
+                              key: String(Date.now()),
+                              week_start: prev[prev.length - 1]?.week_start ?? modalWeeks[0],
+                              topic: '',
+                              tasksText: '',
+                            },
+                          ])
+                        }
+                      >
+                        <Plus size={13} />
+                        Add Another Topic
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{err}</p>}
 
@@ -793,11 +936,11 @@ export default function Goals() {
                 <Button type="button" variant="secondary" onClick={closeModal}>
                   Cancel
                 </Button>
-                <Button type="button" onClick={save}>
-                  {f.id ? 'Save changes' : 'Create goal'}
+                <Button type="submit" disabled={savingGoal}>
+                  {savingGoal ? 'Saving…' : f.id ? 'Save changes' : 'Create goal'}
                 </Button>
               </div>
-            </div>
+            </form>
           </div>
         </div>
       )}
