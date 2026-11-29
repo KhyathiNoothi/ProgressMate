@@ -22,6 +22,7 @@ export default function Daily() {
 
   const [lcCount, setLcCount] = useState<string>('')
   const [lcNumbers, setLcNumbers] = useState<string>('')
+  const [editingDayTotal, setEditingDayTotal] = useState(false)
   const [existsGoalLog, setExistsGoalLog] = useState<GoalDailyLog | null>(null)
 
   const [msg, setMsg] = useState('')
@@ -61,16 +62,15 @@ export default function Daily() {
 
   useEffect(() => {
     setMsg('')
+    setEditingDayTotal(false)
+    setLcCount('')
+    setLcNumbers('')
     if (!selectedGoal?.id) {
       setExistsGoalLog(null)
-      setLcCount('')
-      setLcNumbers('')
       return
     }
     api.goalLogOn(uid, selectedGoal.id, date).then(l => {
       setExistsGoalLog(l)
-      setLcCount(l && l.questions_solved ? String(l.questions_solved) : l ? '0' : '')
-      setLcNumbers(l?.question_numbers ?? '')
     })
   }, [date, uid, selectedGoal?.id])
 
@@ -81,12 +81,12 @@ export default function Daily() {
 
   const goalTitle = (id: string) => mineGoals.find(g => g.id === id)?.title ?? 'Goal'
 
-  // Index all previously completed LeetCode question numbers across ALL user goals & dates
-  // (excluding the currently edited (selectedGoal.id, date) log).
+  // Index all previously completed LeetCode question numbers across ALL user goals & dates.
+  // In Add mode, also include today's already-saved numbers so adding a duplicate later the same day warns cleanly.
   const completedElsewhereMap = useMemo(() => {
     const map = new Map<string, { goalTitle: string; date: string; goalId: string }[]>()
     mineGoalLogs
-      .filter(l => !l.is_draft && !(l.goal_id === selectedGoal?.id && l.date === date))
+      .filter(l => !l.is_draft && !(editingDayTotal && l.goal_id === selectedGoal?.id && l.date === date))
       .forEach(l => {
         const nums = parseQuestionNumbers(l.question_numbers ?? '')
         nums.forEach(q => {
@@ -100,7 +100,7 @@ export default function Daily() {
         })
       })
     return map
-  }, [mineGoalLogs, selectedGoal?.id, date, mineGoals])
+  }, [mineGoalLogs, selectedGoal?.id, date, mineGoals, editingDayTotal])
 
   // All completed question numbers in any LeetCode log (for clickable quick inspection)
   const allCompletedQuestions = useMemo(() => {
@@ -135,19 +135,20 @@ export default function Daily() {
       l => l.goal_id === selectedGoal.id && l.date !== date && !l.is_draft
     )
     const baseDone = otherLogs.reduce((a, l) => a + (Number(l.questions_solved) || 0), 0)
-    const todayVal = lcCount === '' ? 0 : Math.max(0, Math.round(Number(lcCount) || 0))
-    const completed = baseDone + todayVal
+    const savedToday = editingDayTotal ? 0 : Math.max(0, Number(existsGoalLog?.questions_solved) || 0)
+    const inputVal = lcCount === '' ? 0 : Math.max(0, Math.round(Number(lcCount) || 0))
+    const completed = baseDone + savedToday + inputVal
     const target = Math.max(1, Number(selectedGoal.target) || 1)
     const remaining = Math.max(0, target - completed)
     const pct = Math.min(100, Math.round((completed / target) * 100))
     return { completed, target, remaining, pct }
-  }, [selectedGoal, mineGoalLogs, date, lcCount])
+  }, [selectedGoal, mineGoalLogs, date, lcCount, existsGoalLog?.questions_solved, editingDayTotal])
 
   const saveGoalEntry = async (draft: boolean) => {
     if (!selectedGoal?.id || !isLeetCodeGoal(selectedGoal)) return
     const parsedQ = lcCount === '' ? 0 : Math.max(0, Math.round(Number(lcCount) || 0))
 
-    if (lcCount === '') {
+    if (lcCount === '' && (!editingDayTotal || !lcNumbers.trim())) {
       return setMsg('Enter the number of questions solved.')
     }
 
@@ -158,6 +159,19 @@ export default function Daily() {
       }
     }
 
+    const nextQuestionsSolved = editingDayTotal
+      ? parsedQ
+      : Math.max(0, Number(existsGoalLog?.questions_solved) || 0) + parsedQ
+
+    const mergedNumbers = editingDayTotal
+      ? parseQuestionNumbers(lcNumbers)
+      : Array.from(
+          new Set([
+            ...parseQuestionNumbers(existsGoalLog?.question_numbers ?? ''),
+            ...parseQuestionNumbers(lcNumbers),
+          ])
+        )
+
     const wasCompleted = selectedGoal.status === 'completed'
     setBusy(true)
     setMsg('')
@@ -166,8 +180,8 @@ export default function Daily() {
         user_id: uid,
         goal_id: selectedGoal.id,
         date,
-        questions_solved: parsedQ,
-        question_numbers: lcNumbers.trim(),
+        questions_solved: nextQuestionsSolved,
+        question_numbers: mergedNumbers.join(', '),
         hours_spent: 0,
         learning_notes: '',
         is_draft: draft,
@@ -177,7 +191,10 @@ export default function Daily() {
       if (!draft && !wasCompleted && lcPreview && lcPreview.completed >= lcPreview.target) {
         setCelebrate(selectedGoal.title)
       }
-      setMsg(draft ? 'Draft saved' : 'Saved')
+      setMsg(editingDayTotal ? 'Updated total' : `Added +${parsedQ} to ${fmtD(date)}`)
+      setEditingDayTotal(false)
+      setLcCount('')
+      setLcNumbers('')
       reloadAll()
       setExistsGoalLog(await api.goalLogOn(uid, selectedGoal.id, date))
     } catch (e: any) {
@@ -276,6 +293,45 @@ export default function Daily() {
                     </div>
                   </div>
 
+                  {existsGoalLog && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-line bg-brand-bg/60 px-3 py-2 text-xs">
+                      <span className="tabular-nums text-brand-body">
+                        Logged on {fmtD(date)}:{' '}
+                        <strong className="text-brand-ink">{existsGoalLog.questions_solved} solved</strong>
+                        {existsGoalLog.question_numbers ? ` · Q: ${existsGoalLog.question_numbers}` : ''}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {!editingDayTotal ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDayTotal(true)
+                              setLcCount(String(existsGoalLog.questions_solved ?? 0))
+                              setLcNumbers(existsGoalLog.question_numbers ?? '')
+                              setMsg('')
+                            }}
+                            className="font-medium text-brand-deep hover:underline"
+                          >
+                            Edit total
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDayTotal(false)
+                              setLcCount('')
+                              setLcNumbers('')
+                              setMsg('')
+                            }}
+                            className="font-medium text-brand-muted hover:underline"
+                          >
+                            Cancel edit
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <form
                     className="space-y-4"
                     onSubmit={e => {
@@ -285,8 +341,16 @@ export default function Daily() {
                   >
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Field
-                        label={`Questions solved on ${fmtD(date)} *`}
-                        hint="Number of questions solved today."
+                        label={
+                          editingDayTotal
+                            ? `Total questions solved on ${fmtD(date)} *`
+                            : `Add questions solved on ${fmtD(date)} *`
+                        }
+                        hint={
+                          editingDayTotal
+                            ? 'Replaces the total for this date.'
+                            : 'Adds to today’s count — enter multiple times a day.'
+                        }
                       >
                         <Input
                           type="number"
@@ -366,7 +430,7 @@ export default function Daily() {
 
                     <div className="flex flex-wrap items-center gap-2.5">
                       <Button type="submit" disabled={busy}>
-                        {busy ? 'Saving…' : existsGoalLog ? 'Update Log' : 'Save Log'}
+                        {busy ? 'Saving…' : editingDayTotal ? 'Update Total' : '+ Add Questions'}
                       </Button>
                       {existsGoalLog?.id && (
                         <Button
@@ -376,6 +440,7 @@ export default function Daily() {
                             if (confirm('Remove this LeetCode entry for this date?')) {
                               await api.deleteGoalLog(existsGoalLog.id!)
                               await api.syncLeetCodeGoalProgress(selectedGoal)
+                              setEditingDayTotal(false)
                               setLcCount('')
                               setLcNumbers('')
                               setExistsGoalLog(null)
